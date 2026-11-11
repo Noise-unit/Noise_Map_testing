@@ -2709,3 +2709,23 @@ body[data-theme="light"] .osm-basemap-tiles {
 }
 .leaflet-tooltip.proximity-result-label { color: #0f3b73; background: #fff; }
 .leaflet-tooltip.proximity-reference-label { color: #be123c; background: #fff1f2; border-color: #fb7185; }
+
+/* Results table: clickable three-state column sorting. */
+.ema-results-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ema-results-sort-btn:hover { text-decoration: underline; }
+.ema-results-sort-btn:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 3px; border-radius: 2px; }
+.ema-results-sort-btn .ema-sort-indicator { opacity: 0.5; font-size: 11px; }
+.ema-results-sort-btn.is-active .ema-sort-indicator { opacity: 1; }
