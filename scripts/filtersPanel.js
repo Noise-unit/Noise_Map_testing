@@ -797,7 +797,7 @@ function getVisibleClusterForMarker(clusterGroup, marker) {
 
         <div class="ema-scroll-controls">
           <button type="button" class="ema-btn ghost" id="ema-scroll-left">◀</button>
-          <div class="ema-scroll-hint">Scroll sideways to view all columns</div>
+          <div class="ema-scroll-hint">Click a heading: ascending → descending → Reference No. default. Scroll sideways for more columns.</div>
           <button type="button" class="ema-btn ghost" id="ema-scroll-right">▶</button>
         </div>
 
@@ -823,15 +823,124 @@ function getVisibleClusterForMarker(clusterGroup, marker) {
 
     const keys = rows.length ? Object.keys(rows[0] || {}) : [];
 
-    thead.innerHTML = `<tr>${keys.map((k) => `<th>${escapeHTML(k)}</th>`).join("")}</tr>`;
+    // Sorting is local to this results window; the underlying map/filter rows are untouched.
+    // Cycle: ascending -> descending -> default (Reference No., ascending).
+    const normalizeField = (key) => String(key ?? "").toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+    const referenceKey = keys.find((k) => normalizeField(k) === "referenceno")
+      || keys.find((k) => normalizeField(k) === "vrreferenceno")
+      || keys.find((k) => /reference|^vrref|^refno/.test(normalizeField(k)))
+      || null;
+    const startTimeKey = keys.find((k) => normalizeField(k) === "starttime")
+      || keys.find((k) => normalizeField(k).includes("starttime"))
+      || null;
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    let sortKey = null;
+    let sortDirection = null;
+    let sortedRows = [...rows];
 
-    const maxRowsRender = Math.min(rows.length, 1000);
-    tbody.innerHTML = Array.from({ length: maxRowsRender })
-      .map((_, i) => {
-        const r = rows[i];
-        return `<tr>${keys.map((k) => `<td>${escapeHTML(r?.[k])}</td>`).join("")}</tr>`;
-      })
-      .join("");
+    function compareValues(a, b, key) {
+      const rawA = String(a ?? "").trim();
+      const rawB = String(b ?? "").trim();
+      // Keep empty values at the end in either direction.
+      if (!rawA || !rawB) return !rawA && !rawB ? 0 : (!rawA ? 1 : -1);
+
+      const name = normalizeField(key);
+      if (name.includes("date")) {
+        const dateA = parseStrictDate(rawA);
+        const dateB = parseStrictDate(rawB);
+        if (dateA !== null && dateB !== null) return Math.sign(dateA - dateB);
+        if (dateA !== null || dateB !== null) return dateA !== null ? -1 : 1;
+      }
+      if (name.includes("time")) {
+        const timeA = parseSortTime(rawA);
+        const timeB = parseSortTime(rawB);
+        if (timeA !== null && timeB !== null) return Math.sign(timeA - timeB);
+        if (timeA !== null || timeB !== null) return timeA !== null ? -1 : 1;
+      }
+      if (/^(easting|northing|year)$/.test(name)) {
+        const numA = Number(rawA.replace(/,/g, ""));
+        const numB = Number(rawB.replace(/,/g, ""));
+        if (Number.isFinite(numA) && Number.isFinite(numB)) return Math.sign(numA - numB);
+      }
+      return collator.compare(rawA, rawB);
+    }
+
+    // Accept 24-hour (14:30, 14:30:00) and 12-hour (2:30 PM) input.
+    function parseSortTime(value) {
+      const match = String(value ?? "").trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+      if (!match) return null;
+      let hour = Number(match[1]);
+      const minute = Number(match[2]);
+      const second = Number(match[3] || 0);
+      const meridiem = (match[4] || "").toUpperCase();
+      if (minute > 59 || second > 59 || hour > (meridiem ? 12 : 23) || (meridiem && hour < 1)) return null;
+      if (meridiem) hour = (hour % 12) + (meridiem === "PM" ? 12 : 0);
+      return hour * 3600 + minute * 60 + second;
+    }
+
+    function isStartOrEndDate(key) {
+      return /(?:start|end)date|date(?:start|end)/.test(normalizeField(key));
+    }
+
+    function sortedCopy(key, direction) {
+      // Decorate with original position as the final stable tie-breaker.
+      return rows.map((row, index) => ({ row, index })).sort((a, b) => {
+        const primary = key ? compareValues(a.row?.[key], b.row?.[key], key) : 0;
+        if (primary) {
+          // Don't reverse the positioning of empty/invalid values.
+          const emptyA = String(a.row?.[key] ?? "").trim() === "";
+          const emptyB = String(b.row?.[key] ?? "").trim() === "";
+          return emptyA !== emptyB ? primary : primary * direction;
+        }
+        // Both Start Date and End Date use Start Time for same-day entries.
+        if (key && isStartOrEndDate(key) && startTimeKey && key !== startTimeKey) {
+          const timeCmp = compareValues(a.row?.[startTimeKey], b.row?.[startTimeKey], startTimeKey);
+          if (timeCmp) return timeCmp * direction;
+        }
+        // For other ties, and dates with equal start times, use VR Reference No.
+        if (referenceKey && referenceKey !== key) {
+          const refCmp = compareValues(a.row?.[referenceKey], b.row?.[referenceKey], referenceKey);
+          if (refCmp) return refCmp; // Consistent ascending reference tie-breaker.
+        }
+        return a.index - b.index;
+      }).map(({ row }) => row);
+    }
+
+    function renderResultsTable() {
+      const effectiveKey = sortKey || referenceKey;
+      const effectiveDirection = sortKey ? sortDirection : 1;
+      sortedRows = sortedCopy(effectiveKey, effectiveDirection);
+      thead.innerHTML = `<tr>${keys.map((k) => {
+        const active = k === effectiveKey;
+        const indicator = active ? (effectiveDirection === 1 ? " ▲" : " ▼") : " ↕";
+        const ariaSort = active ? (effectiveDirection === 1 ? "ascending" : "descending") : "none";
+        return `<th scope="col" aria-sort="${ariaSort}"><button type="button" class="ema-results-sort-btn${active ? " is-active" : ""}" data-sort-key="${escapeHTML(k)}" title="Sort ${escapeHTML(k)} (ascending, descending, reset)" aria-label="Sort by ${escapeHTML(k)}"><span>${escapeHTML(k)}</span><span class="ema-sort-indicator" aria-hidden="true">${indicator}</span></button></th>`;
+      }).join("")}</tr>`;
+      const maxRowsRender = Math.min(sortedRows.length, 1000);
+      tbody.innerHTML = Array.from({ length: maxRowsRender })
+        .map((_, i) => {
+          const r = sortedRows[i];
+          return `<tr>${keys.map((k) => `<td>${escapeHTML(r?.[k])}</td>`).join("")}</tr>`;
+        }).join("");
+    }
+
+    thead.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-sort-key]");
+      if (!button || !thead.contains(button)) return;
+      const selectedKey = button.getAttribute("data-sort-key");
+      if (sortKey !== selectedKey) {
+        sortKey = selectedKey;
+        sortDirection = 1;
+      } else if (sortDirection === 1) {
+        sortDirection = -1;
+      } else {
+        sortKey = null;
+        sortDirection = null;
+      }
+      renderResultsTable();
+    });
+    renderResultsTable();
 
     modal.querySelector("#ema-scroll-left").addEventListener("click", () => {
       wrapEl.scrollBy({ left: -400, top: 0, behavior: "smooth" });
@@ -871,7 +980,7 @@ function getVisibleClusterForMarker(clusterGroup, marker) {
 
         const startY = 70 + summaryLines.length * 10;
 
-        const body = rows.map((r) => keys.map((k) => String(r?.[k] ?? "")));
+        const body = sortedRows.map((r) => keys.map((k) => String(r?.[k] ?? "")));
 
         const colCount = keys.length;
         const maxFont = 8;
