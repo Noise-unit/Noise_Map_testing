@@ -95,7 +95,7 @@ console.log("✅ proximityPanel.js loaded");
     }
 
   // ----------------------------------------------------
-  // Find the existing Filters panel card for a dataset so we can click its buttons
+  // Find the existing Filters panel card for a dataset to click its buttons
   // ----------------------------------------------------
   function findFiltersPanelButtons(datasetName) {
     const root = document.getElementById("filters-root");
